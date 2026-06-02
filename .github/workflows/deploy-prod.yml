@@ -1,0 +1,111 @@
+name: deploy-prod
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: labscience-prod
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: labscience_ci
+          POSTGRES_USER: labscience
+          POSTGRES_PASSWORD: labscience
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U labscience -d labscience_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Backend validation
+        working-directory: backend
+        env:
+          DJANGO_SECRET_KEY: ci-only-secret-key-labscience-32-bytes
+          DEBUG: "false"
+          DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+          CSRF_TRUSTED_ORIGINS: http://localhost:8082
+          CORS_ALLOWED_ORIGINS: http://localhost:8082
+          DATABASE_URL: postgres://labscience:labscience@127.0.0.1:5432/labscience_ci
+          JWT_REFRESH_COOKIE_SECURE: "false"
+        run: |
+          uv sync --frozen
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+          uv run python manage.py test accounts organizations studies imports analysis
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend validation
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: /api
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Docker config validation
+        run: docker compose config >/dev/null
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: ci
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+
+      - name: Add deploy host to known_hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p "${{ vars.PROD_SSH_PORT || 22 }}" "${{ vars.PROD_SSH_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync repository to server
+        run: |
+          rsync -az --delete \
+            --exclude ".git/" \
+            --exclude ".github/" \
+            --exclude ".codex/" \
+            --exclude ".env" \
+            --exclude "backend/.env.local" \
+            --exclude "backend/.venv/" \
+            --exclude "frontend/node_modules/" \
+            --exclude "frontend/dist/" \
+            ./ "${{ vars.PROD_SSH_USER }}@${{ vars.PROD_SSH_HOST }}:${{ vars.PROD_DEPLOY_PATH }}/"
+
+      - name: Run production deployment
+        run: |
+          ssh -p "${{ vars.PROD_SSH_PORT || 22 }}" "${{ vars.PROD_SSH_USER }}@${{ vars.PROD_SSH_HOST }}" \
+            "cd '${{ vars.PROD_DEPLOY_PATH }}' && chmod +x scripts/deploy_prod.sh && ./scripts/deploy_prod.sh"

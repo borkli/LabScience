@@ -36,6 +36,8 @@ http://localhost:8082
 Пароль: researcher
 ```
 
+Начиная с текущей версии backend при каждом запуске контейнера выполняет idempotent-команду `ensure_demo_user`. Она повторно выставляет demo-логин и пароль из root `.env`, поэтому demo-аккаунт больше не зависит только от первого создания PostgreSQL volume.
+
 Для полного пересоздания контейнерной базы с исходными демо-данными:
 
 ```bash
@@ -126,6 +128,35 @@ VITE_API_BASE_URL=http://localhost:8000/api
 - `frontend/.env.example`
 - `frontend/.env.local.example`
 - `frontend/.env.prod.example`
+
+Root `.env.docker.example` теперь также содержит параметры demo-аккаунта (`DEMO_USER_*`) и server deploy smoke-check (`APP_URL`, `COMPOSE_PROJECT_NAME`).
+
+## Production CI/CD
+
+GitHub Actions workflow: `.github/workflows/deploy-prod.yml`.
+
+Поведение:
+
+- на `push` в `main` выполняются backend и frontend проверки;
+- затем код синхронизируется на `94` сервер в рабочую папку деплоя;
+- на сервере запускается `scripts/deploy_prod.sh`;
+- deploy считается успешным только если проходят:
+  - `docker compose up -d --build --remove-orphans`;
+  - `GET /`;
+  - `GET /api/schema/`;
+  - `POST /api/auth/login/` demo-пользователем из `.env`;
+  - `python manage.py check` внутри backend-контейнера.
+
+Ожидаемые GitHub repository variables:
+
+- `PROD_SSH_HOST`
+- `PROD_SSH_PORT`
+- `PROD_SSH_USER`
+- `PROD_DEPLOY_PATH`
+
+Ожидаемый GitHub repository secret:
+
+- `PROD_DEPLOY_SSH_KEY`
 
 ## Канонические проверки
 

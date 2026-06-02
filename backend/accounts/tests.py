@@ -1,9 +1,14 @@
+import os
+from unittest.mock import patch
+
 from django.conf import settings
+from django.core.management import call_command
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from .models import User
+from organizations.models import Department, Organization
 
 
 class AuthFlowTests(APITestCase):
@@ -99,3 +104,66 @@ class AuthFlowTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+
+
+class EnsureDemoUserCommandTests(APITestCase):
+    def setUp(self):
+        self.organization = Organization.objects.create(name="Demo Institute")
+        self.department = Department.objects.create(
+            organization=self.organization,
+            name="Demo Department",
+        )
+
+    def test_command_creates_demo_user_when_missing(self):
+        env = {
+            "DEMO_USER_ENABLED": "true",
+            "DEMO_USER_ID": "49cd11ae-4a01-4935-a33e-21adf9111304",
+            "DEMO_USER_EMAIL": "researcher@example.com",
+            "DEMO_USER_PASSWORD": "researcher",
+            "DEMO_USER_LOGIN": "ilya.b",
+            "DEMO_USER_FIRST_NAME": "Илья",
+            "DEMO_USER_LAST_NAME": "Б.",
+            "DEMO_USER_POSITION": "исследователь",
+            "DEMO_USER_DEPARTMENT_ID": str(self.department.id),
+        }
+
+        with patch.dict(os.environ, env, clear=False):
+            call_command("ensure_demo_user")
+
+        user = User.objects.get(email="researcher@example.com")
+        self.assertEqual(str(user.id), env["DEMO_USER_ID"])
+        self.assertEqual(user.login, "ilya.b")
+        self.assertEqual(user.department, self.department)
+        self.assertTrue(user.check_password("researcher"))
+        self.assertTrue(user.is_active)
+
+    def test_command_resets_password_and_profile_for_existing_user(self):
+        user = User.objects.create_user(
+            email="researcher@example.com",
+            password="old-password",
+            login="old-login",
+            first_name="Old",
+            last_name="Name",
+        )
+
+        env = {
+            "DEMO_USER_ENABLED": "true",
+            "DEMO_USER_EMAIL": "researcher@example.com",
+            "DEMO_USER_PASSWORD": "researcher",
+            "DEMO_USER_LOGIN": "ilya.b",
+            "DEMO_USER_FIRST_NAME": "Илья",
+            "DEMO_USER_LAST_NAME": "Б.",
+            "DEMO_USER_POSITION": "исследователь",
+            "DEMO_USER_DEPARTMENT_ID": str(self.department.id),
+        }
+
+        with patch.dict(os.environ, env, clear=False):
+            call_command("ensure_demo_user")
+
+        user.refresh_from_db()
+        self.assertEqual(user.login, "ilya.b")
+        self.assertEqual(user.first_name, "Илья")
+        self.assertEqual(user.last_name, "Б.")
+        self.assertEqual(user.position, "исследователь")
+        self.assertEqual(user.department, self.department)
+        self.assertTrue(user.check_password("researcher"))
