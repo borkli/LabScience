@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.prod.example
+.idea/
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.log

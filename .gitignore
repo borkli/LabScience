@@ -1,0 +1,41 @@
+# Environment
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.prod.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+
+# Django
+backend/media/
+backend/staticfiles/
+backend/db.sqlite3
+
+# Node
+node_modules/
+dist/
+coverage/
+
+# IDE and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Agent/local memory
+.codex/
+.playwright-cli/
+output/
+
+# Logs and temp
+*.log
+tmp/
+temp/
